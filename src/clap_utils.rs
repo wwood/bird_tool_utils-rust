@@ -211,12 +211,12 @@ pub fn display_full_help(manual: Manual) {
     let mut f =
         tempfile::NamedTempFile::new().expect("Failed to create temporary file for --full-help");
     write!(f, "{}", manual.render()).expect("Failed to write to tempfile for full-help");
-    let child = std::process::Command::new("man")
-        .args(&[f.path()])
-        .spawn()
-        .expect("Failed to spawn 'man' command for --full-help");
+    let child = crate::command::spawn_command(
+        std::process::Command::new("man").args([f.path()]),
+        "man",
+    );
 
-    crate::command::finish_command_safely(child, &"man");
+    crate::command::finish_command_safely(child, "man");
     std::process::exit(0);
 }
 
