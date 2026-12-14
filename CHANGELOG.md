@@ -7,6 +7,11 @@
 
 ### Fixed
 - `finish_command_safely` no longer panics on a failed process whose STDERR or STDOUT was not piped
+- Fix clippy warnings
+
+### Development
+- Add a GitHub Actions CI workflow (fmt, clippy, test), a `cargo fmt` pre-commit hook (`scripts/pre-commit`), and an LTO release profile
+- Tidy up the release scripts
 
 ## Version 0.5.2
 
