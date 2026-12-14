@@ -106,7 +106,7 @@ pub fn default_version_check(
         error!("The STDERR was: {:?}", err);
         let error_string = format!(
             "Cannot continue without {}. Finding version of `{}` failed",
-            executable_name, &version_command
+            executable_name, version_command
         );
         error!("{}", error_string);
         return Err(error_string);
@@ -121,11 +121,11 @@ pub fn default_version_check(
     let first_line = version
         .lines()
         .next()
-        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", &executable_name));
+        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", executable_name));
     let last = first_line
         .split_whitespace()
         .last()
-        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 2)", &executable_name));
+        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 2)", executable_name));
     version = last.to_string();
     debug!(
         "Running {}, found version STDOUT: {:?}",
@@ -142,13 +142,11 @@ pub fn default_version_check(
         version
             .lines()
             .next()
-            .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", &executable_name))
+            .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", executable_name))
             .trim()
             .rsplit(' ')
             .next()
-            .unwrap_or_else(|| {
-                panic!("Unable to parse version for {} (error 2)", &executable_name)
-            }),
+            .unwrap_or_else(|| panic!("Unable to parse version for {} (error 2)", executable_name)),
     )
     .unwrap_or_else(|| {
         panic!(
