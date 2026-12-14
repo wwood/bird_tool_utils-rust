@@ -70,13 +70,13 @@ pub fn spawn_command(cmd: &mut Command, process_name: &str) -> SpawnedProcess {
 
 /// Wait for `process` to exit. If it failed, log the exit status, the last
 /// `STDERR_TAIL_LINES` lines of STDERR and any unread STDOUT (each only if piped), then exit.
-/// Returns the finished `Child`.
+/// Returns only if the process succeeded.
 ///
 /// Only the direct child is waited for. A background descendant that inherited the child's
 /// STDERR can keep the pipe open after the child exits, so on success the STDERR reader is
 /// left to finish on its own, and on failure it is given at most `STDERR_CLOSE_TIMEOUT` to
 /// reach the end of STDERR before reporting what has been read so far.
-pub fn finish_command_safely(process: SpawnedProcess, process_name: &str) -> Child {
+pub fn finish_command_safely(process: SpawnedProcess, process_name: &str) {
     let SpawnedProcess {
         mut child,
         stderr_drainer,
@@ -107,7 +107,6 @@ pub fn finish_command_safely(process: SpawnedProcess, process_name: &str) -> Chi
         error!("Cannot continue after {} failed.", process_name);
         std::process::exit(1);
     }
-    child
 }
 
 /// Background thread reading a child's STDERR, keeping its last `STDERR_TAIL_LINES` lines,
@@ -268,8 +267,7 @@ mod tests {
             .read_to_string(&mut out)
             .unwrap();
         assert_eq!(out, "out\n");
-        let mut child = finish_command_safely(process, "sh");
-        assert!(child.wait().unwrap().success());
+        finish_command_safely(process, "sh");
     }
 
     #[test]
