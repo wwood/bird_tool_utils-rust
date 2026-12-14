@@ -1,11 +1,19 @@
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::ops::{Deref, DerefMut};
 use std::process::{Child, ChildStderr, Command};
-use std::thread::JoinHandle;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 /// Maximum number of trailing STDERR lines kept for reporting if a process fails.
 const STDERR_TAIL_LINES: usize = 200;
+
+/// Maximum number of bytes kept from each STDERR line; the rest of the line is discarded.
+const STDERR_MAX_LINE_BYTES: usize = 1000;
+
+/// How long to wait, after a failed process exits, for the end of its STDERR before reporting.
+const STDERR_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A spawned child process whose piped STDERR (if any) is drained on a background thread.
 ///
@@ -63,6 +71,11 @@ pub fn spawn_command(cmd: &mut Command, process_name: &str) -> SpawnedProcess {
 /// Wait for `process` to exit. If it failed, log the exit status, the last
 /// `STDERR_TAIL_LINES` lines of STDERR and any unread STDOUT (each only if piped), then exit.
 /// Returns the finished `Child`.
+///
+/// Only the direct child is waited for. A background descendant that inherited the child's
+/// STDERR can keep the pipe open after the child exits, so on success the STDERR reader is
+/// left to finish on its own, and on failure it is given at most `STDERR_CLOSE_TIMEOUT` to
+/// reach the end of STDERR before reporting what has been read so far.
 pub fn finish_command_safely(process: SpawnedProcess, process_name: &str) -> Child {
     let SpawnedProcess {
         mut child,
@@ -71,14 +84,14 @@ pub fn finish_command_safely(process: SpawnedProcess, process_name: &str) -> Chi
     let es = child
         .wait()
         .unwrap_or_else(|_| panic!("Failed to glean exitstatus from {} process", process_name));
-    let stderr_tail = stderr_drainer.map(StderrDrainer::finish);
     debug!("Process {} finished", process_name);
     if !es.success() {
         error!(
             "Error when running {} process. Exitstatus was : {:?}",
             process_name, es
         );
-        if let Some(tail) = stderr_tail {
+        if let Some(drainer) = stderr_drainer {
+            let tail = drainer.tail(STDERR_CLOSE_TIMEOUT);
             error!(
                 "The last {} lines of STDERR were:\n{}",
                 tail.len(),
@@ -97,59 +110,108 @@ pub fn finish_command_safely(process: SpawnedProcess, process_name: &str) -> Chi
     child
 }
 
-/// Background thread reading a child's STDERR, keeping its last `STDERR_TAIL_LINES` lines.
+/// Background thread reading a child's STDERR, keeping its last `STDERR_TAIL_LINES` lines,
+/// each truncated to `STDERR_MAX_LINE_BYTES`.
 struct StderrDrainer {
-    handle: JoinHandle<VecDeque<String>>,
+    tail: Arc<Mutex<VecDeque<String>>>,
+    // Disconnects when the reader thread finishes, i.e. at the end of STDERR.
+    finished: Receiver<()>,
 }
 
 impl StderrDrainer {
     fn start(stderr: ChildStderr, process_name: &str) -> StderrDrainer {
+        let tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+        let (finished_tx, finished) = channel::<()>();
+        let thread_tail = Arc::clone(&tail);
         let name = process_name.to_string();
-        let handle = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name(format!("{}-stderr", name))
-            .spawn(move || drain(stderr, &name))
+            .spawn(move || {
+                let _finished_tx = finished_tx;
+                drain(stderr, &name, &thread_tail);
+            })
             .unwrap_or_else(|e| {
                 panic!(
                     "Failed to start STDERR reader thread for {}: {}",
                     process_name, e
                 )
             });
-        StderrDrainer { handle }
+        StderrDrainer { tail, finished }
     }
 
-    /// Wait for STDERR to close, returning its last lines.
-    fn finish(self) -> Vec<String> {
-        self.handle
-            .join()
-            .expect("STDERR reader thread panicked")
-            .into_iter()
-            .collect()
+    /// Wait up to `timeout` for the end of STDERR, then return the last lines read so far.
+    fn tail(self, timeout: Duration) -> Vec<String> {
+        if let Err(RecvTimeoutError::Timeout) = self.finished.recv_timeout(timeout) {
+            warn!(
+                "STDERR still open {:?} after process exit, possibly held by a background process",
+                timeout
+            );
+        }
+        lock_tail(&self.tail).iter().cloned().collect()
     }
 }
 
-fn drain(stderr: ChildStderr, process_name: &str) -> VecDeque<String> {
-    let mut tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
+fn lock_tail(tail: &Mutex<VecDeque<String>>) -> MutexGuard<'_, VecDeque<String>> {
+    tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn drain(stderr: ChildStderr, process_name: &str, tail: &Mutex<VecDeque<String>>) {
     let mut reader = BufReader::new(stderr);
-    let mut buf = Vec::new();
+    let mut line: Vec<u8> = Vec::new();
+    let mut truncated = false;
     loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) => {
-                let line = String::from_utf8_lossy(&buf).trim_end().to_string();
-                debug!("{} STDERR: {}", process_name, line);
-                if tail.len() == STDERR_TAIL_LINES {
-                    tail.pop_front();
-                }
-                tail.push_back(line);
-            }
+        let buf = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) => {
                 warn!("Failed to read STDERR of {} process: {}", process_name, e);
                 break;
             }
+        };
+        if buf.is_empty() {
+            break;
+        }
+        let (chunk, consumed, end_of_line) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (&buf[..i], i + 1, true),
+            None => (buf, buf.len(), false),
+        };
+        // Only keep the start of very long lines, so memory stays bounded however STDERR is
+        // written (e.g. progress bars using carriage returns and no newlines).
+        let room = STDERR_MAX_LINE_BYTES.saturating_sub(line.len());
+        if chunk.len() > room {
+            line.extend_from_slice(&chunk[..room]);
+            truncated = true;
+        } else {
+            line.extend_from_slice(chunk);
+        }
+        reader.consume(consumed);
+        if end_of_line {
+            push_line(tail, &mut line, &mut truncated, process_name);
         }
     }
-    tail
+    if !line.is_empty() {
+        push_line(tail, &mut line, &mut truncated, process_name);
+    }
+}
+
+fn push_line(
+    tail: &Mutex<VecDeque<String>>,
+    line: &mut Vec<u8>,
+    truncated: &mut bool,
+    process_name: &str,
+) {
+    let mut text = String::from_utf8_lossy(line).trim_end().to_string();
+    if *truncated {
+        text.push_str(" ... [line truncated]");
+    }
+    debug!("{} STDERR: {}", process_name, text);
+    let mut tail = lock_tail(tail);
+    if tail.len() == STDERR_TAIL_LINES {
+        tail.pop_front();
+    }
+    tail.push_back(text);
+    line.clear();
+    *truncated = false;
 }
 
 #[cfg(test)]
@@ -185,7 +247,11 @@ mod tests {
         assert_eq!(out, "stdout_done\n");
 
         process.wait().unwrap();
-        let tail = process.stderr_drainer.take().unwrap().finish();
+        let tail = process
+            .stderr_drainer
+            .take()
+            .unwrap()
+            .tail(Duration::from_secs(10));
         assert_eq!(tail.len(), STDERR_TAIL_LINES);
         assert_eq!(tail.first().unwrap(), "stderr line 19800");
         assert_eq!(tail.last().unwrap(), "stderr line 19999");
@@ -210,5 +276,54 @@ mod tests {
     fn test_finish_successful_command_without_pipes() {
         let process = spawn_command(Command::new("true").stdout(Stdio::null()), "true");
         finish_command_safely(process, "true");
+    }
+
+    // A single line far longer than the cap, with no trailing newline, followed by a normal
+    // line. Memory use stays bounded and both are reported.
+    #[test]
+    fn test_long_lines_are_truncated() {
+        let mut process = spawn_command(
+            &mut sh("head -c 100000 /dev/zero | tr '\\0' a >&2; echo >&2; printf 'last' >&2"),
+            "sh",
+        );
+        process.wait().unwrap();
+        let tail = process
+            .stderr_drainer
+            .take()
+            .unwrap()
+            .tail(Duration::from_secs(10));
+        assert_eq!(tail.len(), 2);
+        assert_eq!(
+            tail[0],
+            format!("{} ... [line truncated]", "a".repeat(STDERR_MAX_LINE_BYTES))
+        );
+        assert_eq!(tail[1], "last");
+    }
+
+    // A background descendant inheriting STDERR keeps the pipe open after the child exits.
+    // finish_command_safely should return once the child itself has exited.
+    #[test]
+    fn test_finish_does_not_wait_for_descendant_holding_stderr() {
+        let process = spawn_command(&mut sh("sleep 20 >/dev/null & echo started >&2"), "sh");
+        let start = std::time::Instant::now();
+        finish_command_safely(process, "sh");
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn test_tail_times_out_when_descendant_holds_stderr() {
+        let mut process = spawn_command(
+            &mut sh("echo before >&2; sleep 20 >/dev/null & exit 1"),
+            "sh",
+        );
+        process.wait().unwrap();
+        let start = std::time::Instant::now();
+        let tail = process
+            .stderr_drainer
+            .take()
+            .unwrap()
+            .tail(Duration::from_millis(500));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(tail, vec!["before".to_string()]);
     }
 }
