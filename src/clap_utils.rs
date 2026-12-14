@@ -5,11 +5,11 @@ use std::io::Write;
 use std::io::{BufRead, BufReader};
 use std::process;
 
+use bird_tool_utils_man;
+use bird_tool_utils_man::prelude::{Manual, Opt, Section};
 use clap::*;
 use env_logger::Builder;
 use log::LevelFilter;
-use bird_tool_utils_man;
-use bird_tool_utils_man::prelude::{Opt, Section, Manual};
 use tempfile;
 
 pub fn set_log_level(matches: &clap::ArgMatches, is_last: bool, program_name: &str, version: &str) {
@@ -30,7 +30,10 @@ pub fn set_log_level(matches: &clap::ArgMatches, is_last: bool, program_name: &s
             builder.parse_filters(&env::var("RUST_LOG").unwrap());
         }
         if builder.try_init().is_err() {
-            panic!("Failed to set log level - has it been specified multiple times? Error was {}", builder.try_init().unwrap_err())
+            panic!(
+                "Failed to set log level - has it been specified multiple times? Error was {}",
+                builder.try_init().unwrap_err()
+            )
         }
     }
     if is_last {
@@ -54,30 +57,29 @@ pub fn parse_list_of_genome_fasta_files(
     fail_on_no_genomes: bool,
 ) -> std::result::Result<Vec<String>, String> {
     match m.contains_id("genome-fasta-files") {
-        true => {
-            return Ok(m
-                .get_many::<String>("genome-fasta-files")
-                .unwrap()
-                .map(|s| s.to_string())
-                .collect())
-        }
+        true => Ok(m
+            .get_many::<String>("genome-fasta-files")
+            .unwrap()
+            .map(|s| s.to_string())
+            .collect()),
         false => {
             if m.contains_id("genome-fasta-directory") {
                 let dir = m.get_one::<String>("genome-fasta-directory").unwrap();
                 let paths = std::fs::read_dir(dir)
-                    .expect(&format!("Failed to read genome-fasta-directory '{}'", dir));
+                    .unwrap_or_else(|_| panic!("Failed to read genome-fasta-directory '{}'", dir));
                 let mut genome_fasta_files: Vec<String> = vec![];
                 let extension = m.get_one::<String>("genome-fasta-extension").unwrap();
                 // Remove leading dot if present
                 let extension2 = match extension.starts_with(".") {
-                    true => {
-                        extension.split_at(1).1
-                    },
+                    true => extension.split_at(1).1,
                     false => extension,
                 };
                 for path in paths {
                     let file = path.unwrap().path();
-                    let file_basename_str = file.file_name().expect("unable to extract file basename").to_string_lossy();
+                    let file_basename_str = file
+                        .file_name()
+                        .expect("unable to extract file basename")
+                        .to_string_lossy();
                     if file_basename_str.ends_with(extension2) {
                         genome_fasta_files.push(file.to_string_lossy().to_string());
                     } else {
@@ -89,7 +91,7 @@ pub fn parse_list_of_genome_fasta_files(
                         );
                     }
                 }
-                if genome_fasta_files.len() == 0 {
+                if genome_fasta_files.is_empty() {
                     return match fail_on_no_genomes {
                         true => std::result::Result::Err(
                             "Found 0 genomes from the genome-fasta-directory, cannot continue."
@@ -98,29 +100,28 @@ pub fn parse_list_of_genome_fasta_files(
                         false => Ok(vec![]),
                     };
                 }
-                return Ok(genome_fasta_files);
+                Ok(genome_fasta_files)
             } else if m.contains_id("genome-fasta-list") {
                 let file_path = m.get_one::<String>("genome-fasta-list").unwrap();
-                let file = File::open(file_path).expect(&format!(
-                    "Failed to open genome fasta list file {}",
-                    file_path
-                ));
+                let file = File::open(file_path).unwrap_or_else(|_| {
+                    panic!("Failed to open genome fasta list file {}", file_path)
+                });
                 let reader = BufReader::new(file);
                 let mut fasta_paths = vec![];
                 for (index, line) in reader.lines().enumerate() {
-                    let line = line.expect(&format!(
-                        "Error when reading genome fasta list file {} on line {}",
-                        file_path,
-                        index + 1
-                    ));
+                    let line = line.unwrap_or_else(|_| {
+                        panic!(
+                            "Error when reading genome fasta list file {} on line {}",
+                            file_path,
+                            index + 1
+                        )
+                    });
                     // Show the line and its number.
                     fasta_paths.push(line.trim().to_string());
                 }
-                return Ok(fasta_paths);
+                Ok(fasta_paths)
             } else {
-                return std::result::Result::Err(
-                    "No genome specification options specified".to_string(),
-                );
+                std::result::Result::Err("No genome specification options specified".to_string())
             }
         }
     }
@@ -129,27 +130,27 @@ pub fn parse_list_of_genome_fasta_files(
 /// Add --genome-fasta-files and --genome-fasta-directory etc. to a clap App /
 /// subcommand. These arguments can later be parsed with
 /// parse_list_of_genome_fasta_files().
-pub fn add_genome_specification_arguments<'a>(subcommand: clap::Command) -> clap::Command {
+pub fn add_genome_specification_arguments(subcommand: clap::Command) -> clap::Command {
     subcommand
         .arg(
             Arg::new("genome-fasta-files")
                 .short('f')
                 .long("genome-fasta-files")
                 .help("List of fasta files for processing")
-                .conflicts_with_all(&["genome-fasta-directory", "genome-fasta-list"])
+                .conflicts_with_all(["genome-fasta-directory", "genome-fasta-list"])
                 .action(clap::ArgAction::Append)
-                .num_args(0..)
+                .num_args(0..),
         )
         .arg(
             Arg::new("genome-fasta-list")
                 .long("genome-fasta-list")
                 .help("List of fasta file paths, one per line, for processing")
-                .conflicts_with("genome-fasta-directory")
+                .conflicts_with("genome-fasta-directory"),
         )
         .arg(
             Arg::new("genome-fasta-directory")
                 .long("genome-fasta-directory")
-                .help("Directory containing fasta files for processing")
+                .help("Directory containing fasta files for processing"),
         )
         .arg(
             Arg::new("genome-fasta-extension")
@@ -160,7 +161,7 @@ pub fn add_genome_specification_arguments<'a>(subcommand: clap::Command) -> clap
                 // coverm genome mode where this code was pasted from,
                 // not sure about here) - clap bug?
                 //.requires("genome-fasta-directory")
-                .default_value("fna")
+                .default_value("fna"),
         )
 }
 
@@ -200,8 +201,7 @@ pub fn add_genome_specification_to_section(section: Section) -> Section {
 }
 
 pub fn add_clap_verbosity_flags(cmd: clap::Command) -> clap::Command {
-    cmd
-    .args(&[
+    cmd.args(&[
         arg!(-v --verbose "Print extra debug logging information"),
         arg!(--quiet "Unless there is an error, do not print logging information"),
     ])
@@ -211,12 +211,10 @@ pub fn display_full_help(manual: Manual) {
     let mut f =
         tempfile::NamedTempFile::new().expect("Failed to create temporary file for --full-help");
     write!(f, "{}", manual.render()).expect("Failed to write to tempfile for full-help");
-    let child = std::process::Command::new("man")
-        .args(&[f.path()])
-        .spawn()
-        .expect("Failed to spawn 'man' command for --full-help");
+    let child =
+        crate::command::spawn_command(std::process::Command::new("man").args([f.path()]), "man");
 
-    crate::command::finish_command_safely(child, &"man");
+    crate::command::finish_command_safely(child, "man");
     std::process::exit(0);
 }
 
@@ -233,7 +231,7 @@ pub fn list_roff(strings: &[&str]) -> String {
     for e in strings {
         s.push_str(".IP \\[bu] 2\n");
         s.push_str(e);
-        s.push_str("\n");
+        s.push('\n');
     }
     s.push_str(".PP\n");
     s
@@ -244,11 +242,10 @@ pub fn table_roff(strings: &[&[&str]]) -> String {
     let mut s: String = "\n.TS\n\
         tab(@);\n"
         .to_string();
-    for row in strings {
+    if let Some(row) = strings.first() {
         for _ in *row {
             s.push_str("l ");
         }
-        break;
     }
     s.push_str(".\n");
 
@@ -259,13 +256,13 @@ pub fn table_roff(strings: &[&[&str]]) -> String {
             if first_column {
                 first_column = false;
             } else {
-                s.push_str("@");
+                s.push('@');
             }
             s.push_str("T{\n");
             s.push_str(cell);
             s.push_str("\nT}");
         }
-        s.push_str("\n");
+        s.push('\n');
         if first_row {
             first_row = false;
             s.push_str("_\n");

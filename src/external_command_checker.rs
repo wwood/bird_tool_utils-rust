@@ -4,7 +4,7 @@ use version_compare::Version;
 use which::which;
 
 /// Check whether a command is available at all using the which crate
-pub fn check_for_external_command_presence_with_which(executable_name: &str) -> Result<(),String> {
+pub fn check_for_external_command_presence_with_which(executable_name: &str) -> Result<(), String> {
     debug!("Checking for {} ..", executable_name);
     match which(executable_name) {
         Ok(_) => {
@@ -27,7 +27,10 @@ pub fn check_for_external_command_presence_with_which(executable_name: &str) -> 
 }
 
 /// Check whether a command is available at all
-pub fn check_for_external_command_presence(executable_name: &str, testing_cmd: &str) -> Result<(),String> {
+pub fn check_for_external_command_presence(
+    executable_name: &str,
+    testing_cmd: &str,
+) -> Result<(), String> {
     debug!("Checking for {} ..", executable_name);
     let mut cmd = std::process::Command::new("bash");
     cmd.arg("-c")
@@ -35,12 +38,14 @@ pub fn check_for_external_command_presence(executable_name: &str, testing_cmd: &
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut process = cmd.spawn().expect("Unable to execute bash");
-    let es = process.wait().expect(&format!(
-        "Failed to glean exitstatus while checking for presence of {}",
-        executable_name
-    ));
+    let es = process.wait().unwrap_or_else(|_| {
+        panic!(
+            "Failed to glean exitstatus while checking for presence of {}",
+            executable_name
+        )
+    });
     if es.success() {
-        return Ok(())
+        Ok(())
     } else {
         error!(
             "Could not find an available {} executable.",
@@ -55,9 +60,10 @@ pub fn check_for_external_command_presence(executable_name: &str, testing_cmd: &
         error!("The STDERR was: {:?}", err);
         let error_string = format!(
             "Cannot continue without {}. Testing for presence with `{}` failed",
-            executable_name, testing_cmd);
+            executable_name, testing_cmd
+        );
         error!("{}", error_string);
-        return Err(error_string);
+        Err(error_string)
     }
 }
 
@@ -69,7 +75,7 @@ pub fn default_version_check(
     min_version: &str,
     allow_nonzero_exitstatus: bool,
     command: Option<&str>,
-) -> Result<(),String> {
+) -> Result<(), String> {
     let version_command = match command {
         Some(cmd) => cmd.to_string(),
         None => format!("{} --version 2>&1", executable_name),
@@ -80,10 +86,12 @@ pub fn default_version_check(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut process = cmd.spawn().expect("Unable to execute bash");
-    let es = process.wait().expect(&format!(
-        "Failed to glean exitstatus while checking for presence of {}",
-        executable_name
-    ));
+    let es = process.wait().unwrap_or_else(|_| {
+        panic!(
+            "Failed to glean exitstatus while checking for presence of {}",
+            executable_name
+        )
+    });
     if !allow_nonzero_exitstatus && !es.success() {
         error!(
             "Could not find an available {} executable.",
@@ -98,7 +106,8 @@ pub fn default_version_check(
         error!("The STDERR was: {:?}", err);
         let error_string = format!(
             "Cannot continue without {}. Finding version of `{}` failed",
-            executable_name, &version_command);
+            executable_name, version_command
+        );
         error!("{}", error_string);
         return Err(error_string);
     }
@@ -109,14 +118,14 @@ pub fn default_version_check(
         .read_to_string(&mut version)
         .expect("Failed to read stdout into string");
     // Split the version string on newlines, and take the first line, and take the last word
-    let first_line = version.lines().next().expect(&format!(
-        "Unable to parse version for {} (error 1)",
-        &executable_name
-    ));
-    let last = first_line.split_whitespace().last().expect(&format!(
-        "Unable to parse version for {} (error 2)",
-        &executable_name
-    ));
+    let first_line = version
+        .lines()
+        .next()
+        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", executable_name));
+    let last = first_line
+        .split_whitespace()
+        .last()
+        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 2)", executable_name));
     version = last.to_string();
     debug!(
         "Running {}, found version STDOUT: {:?}",
@@ -133,33 +142,27 @@ pub fn default_version_check(
         version
             .lines()
             .next()
-            .expect(&format!(
-                "Unable to parse version for {} (error 1)",
-                &executable_name
-            ))
+            .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", executable_name))
             .trim()
             .rsplit(' ')
             .next()
-            .expect(&format!(
-                "Unable to parse version for {} (error 2)",
-                &executable_name
-            )),
+            .unwrap_or_else(|| panic!("Unable to parse version for {} (error 2)", executable_name)),
     )
-    .expect(&format!(
-        "Unable to parse version number '{}' from executable {}",
-        version, executable_name
-    ));
+    .unwrap_or_else(|| {
+        panic!(
+            "Unable to parse version number '{}' from executable {}",
+            version, executable_name
+        )
+    });
 
     info!("Found {} version {} ", executable_name, found_version);
     if found_version < expected_version {
-        return Err(
-            format!(
-                "It appears the available version of {} is too old \
+        Err(format!(
+            "It appears the available version of {} is too old \
                 (found version {}, required is {})",
-                executable_name, found_version, expected_version
-            )
-        );
+            executable_name, found_version, expected_version
+        ))
     } else {
-        return Ok(());
+        Ok(())
     }
 }
