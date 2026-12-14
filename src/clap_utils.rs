@@ -57,18 +57,16 @@ pub fn parse_list_of_genome_fasta_files(
     fail_on_no_genomes: bool,
 ) -> std::result::Result<Vec<String>, String> {
     match m.contains_id("genome-fasta-files") {
-        true => {
-            return Ok(m
-                .get_many::<String>("genome-fasta-files")
-                .unwrap()
-                .map(|s| s.to_string())
-                .collect())
-        }
+        true => Ok(m
+            .get_many::<String>("genome-fasta-files")
+            .unwrap()
+            .map(|s| s.to_string())
+            .collect()),
         false => {
             if m.contains_id("genome-fasta-directory") {
                 let dir = m.get_one::<String>("genome-fasta-directory").unwrap();
                 let paths = std::fs::read_dir(dir)
-                    .expect(&format!("Failed to read genome-fasta-directory '{}'", dir));
+                    .unwrap_or_else(|_| panic!("Failed to read genome-fasta-directory '{}'", dir));
                 let mut genome_fasta_files: Vec<String> = vec![];
                 let extension = m.get_one::<String>("genome-fasta-extension").unwrap();
                 // Remove leading dot if present
@@ -93,7 +91,7 @@ pub fn parse_list_of_genome_fasta_files(
                         );
                     }
                 }
-                if genome_fasta_files.len() == 0 {
+                if genome_fasta_files.is_empty() {
                     return match fail_on_no_genomes {
                         true => std::result::Result::Err(
                             "Found 0 genomes from the genome-fasta-directory, cannot continue."
@@ -102,29 +100,28 @@ pub fn parse_list_of_genome_fasta_files(
                         false => Ok(vec![]),
                     };
                 }
-                return Ok(genome_fasta_files);
+                Ok(genome_fasta_files)
             } else if m.contains_id("genome-fasta-list") {
                 let file_path = m.get_one::<String>("genome-fasta-list").unwrap();
-                let file = File::open(file_path).expect(&format!(
-                    "Failed to open genome fasta list file {}",
-                    file_path
-                ));
+                let file = File::open(file_path).unwrap_or_else(|_| {
+                    panic!("Failed to open genome fasta list file {}", file_path)
+                });
                 let reader = BufReader::new(file);
                 let mut fasta_paths = vec![];
                 for (index, line) in reader.lines().enumerate() {
-                    let line = line.expect(&format!(
-                        "Error when reading genome fasta list file {} on line {}",
-                        file_path,
-                        index + 1
-                    ));
+                    let line = line.unwrap_or_else(|_| {
+                        panic!(
+                            "Error when reading genome fasta list file {} on line {}",
+                            file_path,
+                            index + 1
+                        )
+                    });
                     // Show the line and its number.
                     fasta_paths.push(line.trim().to_string());
                 }
-                return Ok(fasta_paths);
+                Ok(fasta_paths)
             } else {
-                return std::result::Result::Err(
-                    "No genome specification options specified".to_string(),
-                );
+                std::result::Result::Err("No genome specification options specified".to_string())
             }
         }
     }
@@ -133,14 +130,14 @@ pub fn parse_list_of_genome_fasta_files(
 /// Add --genome-fasta-files and --genome-fasta-directory etc. to a clap App /
 /// subcommand. These arguments can later be parsed with
 /// parse_list_of_genome_fasta_files().
-pub fn add_genome_specification_arguments<'a>(subcommand: clap::Command) -> clap::Command {
+pub fn add_genome_specification_arguments(subcommand: clap::Command) -> clap::Command {
     subcommand
         .arg(
             Arg::new("genome-fasta-files")
                 .short('f')
                 .long("genome-fasta-files")
                 .help("List of fasta files for processing")
-                .conflicts_with_all(&["genome-fasta-directory", "genome-fasta-list"])
+                .conflicts_with_all(["genome-fasta-directory", "genome-fasta-list"])
                 .action(clap::ArgAction::Append)
                 .num_args(0..),
         )
@@ -234,7 +231,7 @@ pub fn list_roff(strings: &[&str]) -> String {
     for e in strings {
         s.push_str(".IP \\[bu] 2\n");
         s.push_str(e);
-        s.push_str("\n");
+        s.push('\n');
     }
     s.push_str(".PP\n");
     s
@@ -245,11 +242,10 @@ pub fn table_roff(strings: &[&[&str]]) -> String {
     let mut s: String = "\n.TS\n\
         tab(@);\n"
         .to_string();
-    for row in strings {
+    if let Some(row) = strings.first() {
         for _ in *row {
             s.push_str("l ");
         }
-        break;
     }
     s.push_str(".\n");
 
@@ -260,13 +256,13 @@ pub fn table_roff(strings: &[&[&str]]) -> String {
             if first_column {
                 first_column = false;
             } else {
-                s.push_str("@");
+                s.push('@');
             }
             s.push_str("T{\n");
             s.push_str(cell);
             s.push_str("\nT}");
         }
-        s.push_str("\n");
+        s.push('\n');
         if first_row {
             first_row = false;
             s.push_str("_\n");

@@ -38,12 +38,14 @@ pub fn check_for_external_command_presence(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut process = cmd.spawn().expect("Unable to execute bash");
-    let es = process.wait().expect(&format!(
-        "Failed to glean exitstatus while checking for presence of {}",
-        executable_name
-    ));
+    let es = process.wait().unwrap_or_else(|_| {
+        panic!(
+            "Failed to glean exitstatus while checking for presence of {}",
+            executable_name
+        )
+    });
     if es.success() {
-        return Ok(());
+        Ok(())
     } else {
         error!(
             "Could not find an available {} executable.",
@@ -61,7 +63,7 @@ pub fn check_for_external_command_presence(
             executable_name, testing_cmd
         );
         error!("{}", error_string);
-        return Err(error_string);
+        Err(error_string)
     }
 }
 
@@ -84,10 +86,12 @@ pub fn default_version_check(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut process = cmd.spawn().expect("Unable to execute bash");
-    let es = process.wait().expect(&format!(
-        "Failed to glean exitstatus while checking for presence of {}",
-        executable_name
-    ));
+    let es = process.wait().unwrap_or_else(|_| {
+        panic!(
+            "Failed to glean exitstatus while checking for presence of {}",
+            executable_name
+        )
+    });
     if !allow_nonzero_exitstatus && !es.success() {
         error!(
             "Could not find an available {} executable.",
@@ -114,14 +118,14 @@ pub fn default_version_check(
         .read_to_string(&mut version)
         .expect("Failed to read stdout into string");
     // Split the version string on newlines, and take the first line, and take the last word
-    let first_line = version.lines().next().expect(&format!(
-        "Unable to parse version for {} (error 1)",
-        &executable_name
-    ));
-    let last = first_line.split_whitespace().last().expect(&format!(
-        "Unable to parse version for {} (error 2)",
-        &executable_name
-    ));
+    let first_line = version
+        .lines()
+        .next()
+        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", &executable_name));
+    let last = first_line
+        .split_whitespace()
+        .last()
+        .unwrap_or_else(|| panic!("Unable to parse version for {} (error 2)", &executable_name));
     version = last.to_string();
     debug!(
         "Running {}, found version STDOUT: {:?}",
@@ -138,31 +142,29 @@ pub fn default_version_check(
         version
             .lines()
             .next()
-            .expect(&format!(
-                "Unable to parse version for {} (error 1)",
-                &executable_name
-            ))
+            .unwrap_or_else(|| panic!("Unable to parse version for {} (error 1)", &executable_name))
             .trim()
             .rsplit(' ')
             .next()
-            .expect(&format!(
-                "Unable to parse version for {} (error 2)",
-                &executable_name
-            )),
+            .unwrap_or_else(|| {
+                panic!("Unable to parse version for {} (error 2)", &executable_name)
+            }),
     )
-    .expect(&format!(
-        "Unable to parse version number '{}' from executable {}",
-        version, executable_name
-    ));
+    .unwrap_or_else(|| {
+        panic!(
+            "Unable to parse version number '{}' from executable {}",
+            version, executable_name
+        )
+    });
 
     info!("Found {} version {} ", executable_name, found_version);
     if found_version < expected_version {
-        return Err(format!(
+        Err(format!(
             "It appears the available version of {} is too old \
                 (found version {}, required is {})",
             executable_name, found_version, expected_version
-        ));
+        ))
     } else {
-        return Ok(());
+        Ok(())
     }
 }
