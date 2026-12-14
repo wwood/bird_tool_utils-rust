@@ -4,7 +4,7 @@ use version_compare::Version;
 use which::which;
 
 /// Check whether a command is available at all using the which crate
-pub fn check_for_external_command_presence_with_which(executable_name: &str) -> Result<(),String> {
+pub fn check_for_external_command_presence_with_which(executable_name: &str) -> Result<(), String> {
     debug!("Checking for {} ..", executable_name);
     match which(executable_name) {
         Ok(_) => {
@@ -27,7 +27,10 @@ pub fn check_for_external_command_presence_with_which(executable_name: &str) -> 
 }
 
 /// Check whether a command is available at all
-pub fn check_for_external_command_presence(executable_name: &str, testing_cmd: &str) -> Result<(),String> {
+pub fn check_for_external_command_presence(
+    executable_name: &str,
+    testing_cmd: &str,
+) -> Result<(), String> {
     debug!("Checking for {} ..", executable_name);
     let mut cmd = std::process::Command::new("bash");
     cmd.arg("-c")
@@ -40,7 +43,7 @@ pub fn check_for_external_command_presence(executable_name: &str, testing_cmd: &
         executable_name
     ));
     if es.success() {
-        return Ok(())
+        return Ok(());
     } else {
         error!(
             "Could not find an available {} executable.",
@@ -55,7 +58,8 @@ pub fn check_for_external_command_presence(executable_name: &str, testing_cmd: &
         error!("The STDERR was: {:?}", err);
         let error_string = format!(
             "Cannot continue without {}. Testing for presence with `{}` failed",
-            executable_name, testing_cmd);
+            executable_name, testing_cmd
+        );
         error!("{}", error_string);
         return Err(error_string);
     }
@@ -69,7 +73,7 @@ pub fn default_version_check(
     min_version: &str,
     allow_nonzero_exitstatus: bool,
     command: Option<&str>,
-) -> Result<(),String> {
+) -> Result<(), String> {
     let version_command = match command {
         Some(cmd) => cmd.to_string(),
         None => format!("{} --version 2>&1", executable_name),
@@ -98,7 +102,8 @@ pub fn default_version_check(
         error!("The STDERR was: {:?}", err);
         let error_string = format!(
             "Cannot continue without {}. Finding version of `{}` failed",
-            executable_name, &version_command);
+            executable_name, &version_command
+        );
         error!("{}", error_string);
         return Err(error_string);
     }
@@ -152,13 +157,11 @@ pub fn default_version_check(
 
     info!("Found {} version {} ", executable_name, found_version);
     if found_version < expected_version {
-        return Err(
-            format!(
-                "It appears the available version of {} is too old \
+        return Err(format!(
+            "It appears the available version of {} is too old \
                 (found version {}, required is {})",
-                executable_name, found_version, expected_version
-            )
-        );
+            executable_name, found_version, expected_version
+        ));
     } else {
         return Ok(());
     }

@@ -5,11 +5,11 @@ use std::io::Write;
 use std::io::{BufRead, BufReader};
 use std::process;
 
+use bird_tool_utils_man;
+use bird_tool_utils_man::prelude::{Manual, Opt, Section};
 use clap::*;
 use env_logger::Builder;
 use log::LevelFilter;
-use bird_tool_utils_man;
-use bird_tool_utils_man::prelude::{Opt, Section, Manual};
 use tempfile;
 
 pub fn set_log_level(matches: &clap::ArgMatches, is_last: bool, program_name: &str, version: &str) {
@@ -30,7 +30,10 @@ pub fn set_log_level(matches: &clap::ArgMatches, is_last: bool, program_name: &s
             builder.parse_filters(&env::var("RUST_LOG").unwrap());
         }
         if builder.try_init().is_err() {
-            panic!("Failed to set log level - has it been specified multiple times? Error was {}", builder.try_init().unwrap_err())
+            panic!(
+                "Failed to set log level - has it been specified multiple times? Error was {}",
+                builder.try_init().unwrap_err()
+            )
         }
     }
     if is_last {
@@ -70,14 +73,15 @@ pub fn parse_list_of_genome_fasta_files(
                 let extension = m.get_one::<String>("genome-fasta-extension").unwrap();
                 // Remove leading dot if present
                 let extension2 = match extension.starts_with(".") {
-                    true => {
-                        extension.split_at(1).1
-                    },
+                    true => extension.split_at(1).1,
                     false => extension,
                 };
                 for path in paths {
                     let file = path.unwrap().path();
-                    let file_basename_str = file.file_name().expect("unable to extract file basename").to_string_lossy();
+                    let file_basename_str = file
+                        .file_name()
+                        .expect("unable to extract file basename")
+                        .to_string_lossy();
                     if file_basename_str.ends_with(extension2) {
                         genome_fasta_files.push(file.to_string_lossy().to_string());
                     } else {
@@ -138,18 +142,18 @@ pub fn add_genome_specification_arguments<'a>(subcommand: clap::Command) -> clap
                 .help("List of fasta files for processing")
                 .conflicts_with_all(&["genome-fasta-directory", "genome-fasta-list"])
                 .action(clap::ArgAction::Append)
-                .num_args(0..)
+                .num_args(0..),
         )
         .arg(
             Arg::new("genome-fasta-list")
                 .long("genome-fasta-list")
                 .help("List of fasta file paths, one per line, for processing")
-                .conflicts_with("genome-fasta-directory")
+                .conflicts_with("genome-fasta-directory"),
         )
         .arg(
             Arg::new("genome-fasta-directory")
                 .long("genome-fasta-directory")
-                .help("Directory containing fasta files for processing")
+                .help("Directory containing fasta files for processing"),
         )
         .arg(
             Arg::new("genome-fasta-extension")
@@ -160,7 +164,7 @@ pub fn add_genome_specification_arguments<'a>(subcommand: clap::Command) -> clap
                 // coverm genome mode where this code was pasted from,
                 // not sure about here) - clap bug?
                 //.requires("genome-fasta-directory")
-                .default_value("fna")
+                .default_value("fna"),
         )
 }
 
@@ -200,8 +204,7 @@ pub fn add_genome_specification_to_section(section: Section) -> Section {
 }
 
 pub fn add_clap_verbosity_flags(cmd: clap::Command) -> clap::Command {
-    cmd
-    .args(&[
+    cmd.args(&[
         arg!(-v --verbose "Print extra debug logging information"),
         arg!(--quiet "Unless there is an error, do not print logging information"),
     ])
@@ -211,10 +214,8 @@ pub fn display_full_help(manual: Manual) {
     let mut f =
         tempfile::NamedTempFile::new().expect("Failed to create temporary file for --full-help");
     write!(f, "{}", manual.render()).expect("Failed to write to tempfile for full-help");
-    let child = crate::command::spawn_command(
-        std::process::Command::new("man").args([f.path()]),
-        "man",
-    );
+    let child =
+        crate::command::spawn_command(std::process::Command::new("man").args([f.path()]), "man");
 
     crate::command::finish_command_safely(child, "man");
     std::process::exit(0);
